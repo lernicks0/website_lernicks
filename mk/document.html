@@ -860,51 +860,9 @@ html.astra[data-folio="note"] :is(.fb-item,.fb-card input,.fb-card textarea){col
         showSafePre(content, target);
         return;
       }
-      renderMath(target);
+      MkHtml.renderMath(target);
     }
     function renderLatexText(source){let text=String(source).replace(/^\s*\\(?:documentclass|usepackage|title|author|date)(?:\[[^\]]*\])?\{.*\}\s*$/gm,'').replace(/\\begin\{document\}|\\end\{document\}|\\maketitle/g,'');text=MkHtml.escapeLatexText(text);text=text.replace(/\\begin\{verbatim\}([\s\S]*?)\\end\{verbatim\}/g,(_,body)=>'\n\n<pre><code>'+body.trim()+'</code></pre>\n\n');text=text.replace(/\\begin\{itemize\}([\s\S]*?)\\end\{itemize\}/g,(_,body)=>'\n\n<ul>'+body.split(/\\item\s+/).slice(1).map(item=>'<li>'+item.trim()+'</li>').join('')+'</ul>\n\n');text=text.replace(/\\begin\{enumerate\}([\s\S]*?)\\end\{enumerate\}/g,(_,body)=>'\n\n<ol>'+body.split(/\\item\s+/).slice(1).map(item=>'<li>'+item.trim()+'</li>').join('')+'</ol>\n\n');text=text.replace(/\\begin\{quote\}([\s\S]*?)\\end\{quote\}/g,(_,body)=>'\n\n<blockquote>'+body.trim()+'</blockquote>\n\n');text=text.replace(/\\section\*?\{([^{}]*)\}/g,'\n\n<h1>$1</h1>\n\n').replace(/\\subsection\*?\{([^{}]*)\}/g,'\n\n<h2>$1</h2>\n\n').replace(/\\subsubsection\*?\{([^{}]*)\}/g,'\n\n<h3>$1</h3>\n\n');text=text.replace(/\\textbf\{([^{}]*)\}/g,'<strong>$1</strong>').replace(/\\(?:textit|emph)\{([^{}]*)\}/g,'<em>$1</em>').replace(/\\underline\{([^{}]*)\}/g,'<u>$1</u>');return text.split(/\n{2,}/).map(block=>{const clean=block.trim();if(!clean)return'';if(/^<(?:h[1-6]|ul|ol|pre|blockquote)/.test(clean))return clean;return'<p>'+clean.replace(/\\\\\s*(?:\n|$)/g,'<br>').replace(/\n/g,'<br>')+'</p>'}).join('')}
-    let mathAssets;
-    function loadMathAssets() {
-      if (mathAssets) return mathAssets;
-      const prefix = document.querySelector('meta[name="mk-assets"]').content;
-      const style = document.createElement('link');
-      style.rel = 'stylesheet';
-      style.href = prefix + 'katex.min.css';
-      const scripts = ['katex.min.js', 'auto-render.min.js'].map(name => {
-        const script = document.createElement('script');
-        script.async = false;
-        script.src = prefix + name;
-        return script;
-      });
-      const assets = [style, ...scripts];
-      mathAssets = Promise.all(assets.map(asset => new Promise((resolve, reject) => {
-        asset.onload = resolve;
-        asset.onerror = reject;
-        document.head.appendChild(asset);
-      }))).catch(error => {
-        assets.forEach(asset => asset.remove());
-        mathAssets = undefined;
-        throw error;
-      });
-      return mathAssets;
-    }
-    async function renderMath(target) {
-      const text = target.textContent;
-      const mathDelimiters = MkHtml.mathDelimiters;
-      if (!mathDelimiters.some(({left, right}) => {
-        const start = text.indexOf(left);
-        return start !== -1 && text.indexOf(right, start + left.length) !== -1;
-      })) return;
-      const firstChild = target.firstChild;
-      try {
-        await loadMathAssets();
-        if (target.firstChild === firstChild) {
-          window.renderMathInElement(target, {delimiters:mathDelimiters,throwOnError:false,strict:'warn',trust:false});
-        }
-      } catch (error) {
-        console.warn('公式渲染失败', error);
-      }
-    }
     function showSafePre(content,target=article){target.innerHTML='';const pre=document.createElement('pre'),code=document.createElement('code');code.textContent=content;pre.appendChild(code);target.appendChild(pre)}
     function showSource(){article.classList.remove('html-preview');document.getElementById('sourceTab').classList.add('active');document.getElementById('renderTab').classList.remove('active');article.innerHTML='';const pre=document.createElement('pre');pre.className='source-view';pre.textContent=documentData.content;article.appendChild(pre)}
     function showEditGate(){document.getElementById('editShell').classList.add('show');document.getElementById('verifyButton').onclick=verifyKey;document.getElementById('keyInput').addEventListener('keydown',event=>{if(event.key==='Enter')verifyKey()});setTimeout(()=>document.getElementById('keyInput').focus(),80)}

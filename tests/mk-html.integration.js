@@ -137,6 +137,7 @@ ${displayColumn}
     const literalMath = '`\\(\\vec{x}\\)`\n\n```tex\n$$\\vec{literal}$$\n```';
     const mixed = '<span style="color:rgb(12, 34, 56)">彩色文字</span>\n\n# 混合文档\n\n**Markdown 加粗**，行内公式 $E=mc^2$。\n\n<details>\n<summary>点击查看解答</summary>\n\n**折叠里的加粗**\n\n$$x^2+y^2=z^2$$\n\n</details>\n\n<table><tr><td>HTML 表格</td></tr></table>\n\n' + '\x60\x60\x60html\n<img src=x onerror="alert(1)">\n\x60\x60\x60\n\n' + '<img src="data:image/png,invalid" onerror="document.body.dataset.compromised=\'yes\'">\n<script>document.body.dataset.compromised="yes"</script>\n<a href="javascript:alert(1)">危险链接</a>\n<style>body{display:none}</style>\n<iframe srcdoc="<script>alert(1)</script>"></iframe>\n\n' + vectors + '\n\n' + literalMath;
     async function checkVectors(target) {
+      await target.locator('.katex').first().waitFor();
       const annotations = await target.locator('.katex annotation').allTextContents();
       assert.deepEqual(annotations.map(formula => formula.trim()), [
         'E=mc^2', 'x^2+y^2=z^2', vector, arrow, column, displayColumn,
@@ -197,6 +198,7 @@ ${displayColumn}
     assert.equal(await page.locator('#article .katex').count(), 0);
     releaseMath();
     await page.locator('#article .katex').first().waitFor();
+    await context.unroute('**/katex.min.js');
     await checkVectors(page.locator('#article'));
     assert.equal(await page.locator('#article iframe').count(), 0);
     await page.locator('#article summary').click();
@@ -268,6 +270,52 @@ ${displayColumn}
     await page.locator('#article h1').waitFor();
     await page.locator('#article .katex').first().waitFor();
     assert.equal(bodyRequests, 0);
+
+    const recoverySource = '# 加速度\n\n以$11m/s^2$的加速度起跳。';
+    const recovery = await api('POST', '/api/documents', { content: recoverySource }, 201);
+    const formulaAsset = /\/katex\.min\.js(?:\?.*)?$/;
+    const attempts = [];
+    const failFirst = route => {
+      const url = new URL(route.request().url());
+      attempts.push(url);
+      return url.search ? route.continue() : route.abort('connectionreset');
+    };
+    await context.route(formulaAsset, failFirst);
+    await page.goto(base + recovery.viewUrl);
+    const recoveredFormula = page.locator('#article .katex annotation');
+    assert.equal(await recoveredFormula.textContent(), '11m/s^2');
+    assert.equal(attempts.length, 2);
+    assert.ok(attempts.every(url => url.origin === base));
+    assert.ok(attempts[1].searchParams.has('retry'));
+    await context.unroute(formulaAsset, failFirst);
+
+    const fallbackUrl = 'https://cdn.jsdelivr.net/npm/katex@0.17.0/dist/katex.min.js';
+    const useFallback = route => route.request().url() === fallbackUrl ? route.fulfill({
+      body: fs.readFileSync(path.join(runtime, 'vendor', 'katex.min.js'), 'utf8').replace(/\r\n/g, '\n'),
+      headers: { 'access-control-allow-origin': '*', 'content-type': 'text/javascript' },
+    }) : route.abort('connectionreset');
+    await context.route(formulaAsset, useFallback);
+    await page.goto(base + recovery.viewUrl);
+    assert.equal(await recoveredFormula.textContent(), '11m/s^2');
+    assert.ok(await page.locator('script[src="' + fallbackUrl + '"]').getAttribute('integrity'));
+    await context.unroute(formulaAsset, useFallback);
+
+    const failAll = route => route.abort('connectionreset');
+    await context.route(formulaAsset, failAll);
+    await page.goto(base + recovery.viewUrl);
+    const retryFormula = page.getByRole('button', { name: '重试公式' });
+    await retryFormula.waitFor();
+    assert.match(await page.locator('#article').textContent(), /以\$11m\/s\^2\$的加速度/);
+    await page.locator('#sourceTab').click();
+    assert.equal(await page.locator('#article pre').textContent(), recoverySource);
+    await page.locator('#renderTab').click();
+    await retryFormula.waitFor();
+    await context.unroute(formulaAsset, failAll);
+    await retryFormula.click();
+    assert.equal(await recoveredFormula.textContent(), '11m/s^2');
+    assert.equal(await retryFormula.count(), 0);
+    console.log('PASS: formula asset connection reset, cache-busting retry, integrity-checked fallback, and recovery without reloading.');
+
     assert.deepEqual(errors, []);
     console.log('PASS: mixed Markdown + HTML + math in create/read/edit; vector arrows and matrix rows in mixed and legacy LaTeX; details interaction; code fences; HTML-first and .htm uploads stay mixed; saved source unchanged; script filtering; slow assets and sanitizer retries.');
   }

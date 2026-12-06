@@ -20,6 +20,87 @@
     { left: '\\(', right: '\\)', display: false }
   ];
 
+  const mathCdn = 'https://cdn.jsdelivr.net/npm/katex@0.17.0/dist/';
+  const mathAssetIntegrity = {
+    'katex.min.css': 'sha384-vlBdW0r3AcZO/HboRPznQNowvexd3fY8qHOWkBi5q7KGgqJ+F48+DceybYmrVbmB',
+    'katex.min.js': 'sha384-AtrdNsnxl/75rvBneBVH7DtOvCxSVahR2zWqle1coBKd8DEmLoviqNeJSx64gNAs',
+    'auto-render.min.js': 'sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz'
+  };
+  const mathAssets = new Map();
+
+  function addMathAsset(name, url) {
+    const isStyle = name.endsWith('.css');
+    const asset = root.document.createElement(isStyle ? 'link' : 'script');
+    if (url.startsWith(mathCdn)) {
+      asset.integrity = mathAssetIntegrity[name];
+      asset.crossOrigin = 'anonymous';
+    }
+    if (isStyle) {
+      asset.rel = 'stylesheet';
+      asset.href = url;
+    } else {
+      asset.src = url;
+    }
+    return new Promise((resolve, reject) => {
+      asset.onload = resolve;
+      asset.onerror = () => {
+        asset.remove();
+        reject(new Error('公式组件加载失败：' + name));
+      };
+      root.document.head.appendChild(asset);
+    });
+  }
+
+  function loadMathAsset(prefix, name) {
+    if (mathAssets.has(name)) return mathAssets.get(name);
+    const url = prefix + name;
+    const cdnPath = name === 'auto-render.min.js' ? 'contrib/' + name : name;
+    const loading = addMathAsset(name, url)
+      .catch(() => addMathAsset(name, url + '?retry=' + Date.now()))
+      .catch(() => addMathAsset(name, mathCdn + cdnPath))
+      .catch(error => {
+        mathAssets.delete(name);
+        throw error;
+      });
+    mathAssets.set(name, loading);
+    return loading;
+  }
+
+  async function renderMath(target) {
+    const text = target.textContent;
+    if (!mathDelimiters.some(({ left, right }) => {
+      const start = text.indexOf(left);
+      return start !== -1 && text.indexOf(right, start + left.length) !== -1;
+    })) return;
+    const firstChild = target.firstChild;
+    const prefix = root.document.querySelector('meta[name="mk-assets"]').content;
+    try {
+      await Promise.all([
+        loadMathAsset(prefix, 'katex.min.css'),
+        loadMathAsset(prefix, 'katex.min.js').then(() => loadMathAsset(prefix, 'auto-render.min.js'))
+      ]);
+      if (target.firstChild === firstChild) {
+        root.renderMathInElement(target, { delimiters: mathDelimiters, throwOnError: false, strict: 'warn', trust: false });
+      }
+    } catch (error) {
+      if (target.firstChild !== firstChild) return;
+      console.warn('公式渲染失败', error);
+      const status = root.document.createElement('p');
+      status.setAttribute('role', 'status');
+      status.textContent = '公式组件加载失败。 ';
+      const retry = root.document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn';
+      retry.textContent = '重试公式';
+      retry.onclick = () => {
+        status.remove();
+        renderMath(target);
+      };
+      status.append(retry);
+      target.prepend(status);
+    }
+  }
+
   function findMathEnd(source, start, right) {
     if (source.indexOf(right, start) === -1) return -1;
     let braces = 0;
@@ -143,7 +224,7 @@
     target.replaceChildren(frame);
   }
 
-  const api = { detectFormat, resolveFormat, renderHtml, renderMarkdown, mathDelimiters, escapeLatexText };
+  const api = { detectFormat, resolveFormat, renderHtml, renderMarkdown, renderMath, escapeLatexText };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.MkHtml = api;
 })(typeof window === 'object' ? window : globalThis);
