@@ -810,8 +810,17 @@ $$\frac{-b\pm\sqrt{b^2-4ac}}{2a}$$"></textarea>
     function showResult(data){const view=absolute(data.viewUrl),edit=absolute(data.editUrl),raw=absolute(data.rawUrl);document.getElementById('viewLink').value=view;document.getElementById('editLink').value=edit;document.getElementById('rawLink').value=raw;document.getElementById('documentKey').value=data.key;document.getElementById('openDocument').href=view;document.getElementById('openEditor').href=edit;document.getElementById('result').classList.add('show');document.getElementById('result').scrollIntoView({behavior:'smooth',block:'start'})}
     async function copyText(value){try{await navigator.clipboard.writeText(value)}catch(_){const area=document.createElement('textarea');area.value=value;area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);area.select();document.execCommand('copy');area.remove()}toast('已复制')}
     function copyField(id){copyText(document.getElementById(id).value)}
-    function escapeHtml(value){return String(value).replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]))}
-    function renderCreatePreview(){const content=contentInput.value;createPreview.classList.remove('html-preview');if(typeof window.markdownit!=='function'||!window.MkHtml){createPreview.textContent=content;return}const mathBlocks=[];const protectedContent=String(content).replace(/\$\$([\s\S]*?)\$\$/g,(_,formula)=>'\n\nMKDOCMATHBLOCK'+(mathBlocks.push(formula)-1)+'END\n\n');const md=window.markdownit({html:true,breaks:true,linkify:true,typographer:true});const rendered=md.render(protectedContent).replace(/<p>MKDOCMATHBLOCK(\d+)END<\/p>/g,(_,index)=>'<div class="math-block">$$'+escapeHtml(mathBlocks[Number(index)]||'')+'$$</div>');if(!MkHtml.insertMarkdownHtml(createPreview,rendered)){createPreview.textContent=content;return}if(typeof window.renderMathInElement==='function')window.renderMathInElement(createPreview,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}],throwOnError:false,strict:'warn',trust:false})}
+    function renderCreatePreview() {
+      const content = contentInput.value;
+      createPreview.classList.remove('html-preview');
+      if (!window.MkHtml?.renderMarkdown(createPreview, content)) {
+        createPreview.textContent = content;
+        return;
+      }
+      window.renderMathInElement?.(createPreview, {
+        delimiters: MkHtml.mathDelimiters, throwOnError: false, strict: 'warn', trust: false
+      });
+    }
     function resetForm(){clearTimeout(previewTimer);titleInput.value='';contentInput.value='';fileInput.value='';createPreview.classList.remove('html-preview');document.getElementById('result').classList.remove('show');if(previewOpen){previewOpen=false;previewButton.classList.remove('active');previewButton.textContent='预览效果';createPreview.classList.remove('show');createPreview.innerHTML=''}updateCounter();window.scrollTo({top:0,behavior:'smooth'})}
     async function loadStatus(){try{const response=await fetch('/api/status',{cache:'no-store'});const data=await response.json();if(!data.ok)return;const percent=Math.min(100,data.usedBytes/data.maxBytes*100);document.getElementById('capacityBar').style.width=percent+'%';document.getElementById('capacityText').textContent=formatBytes(data.usedBytes)+' / '+formatBytes(data.maxBytes);document.getElementById('capacityNote').textContent=`已保存 ${data.documentCount} 份文档；达到上限后自动清理最早文档。`}catch(_){document.getElementById('capacityText').textContent='暂时无法读取'}}
     updateCounter();loadStatus();

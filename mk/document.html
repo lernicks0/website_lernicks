@@ -790,7 +790,6 @@ html.astra[data-folio="note"] :is(.fb-item,.fb-card input,.fb-card textarea){col
     function formatBytes(bytes){if(bytes<1024)return bytes+' B';if(bytes<1024*1024)return(bytes/1024).toFixed(1)+' KB';return(bytes/1024/1024).toFixed(2)+' MB'}
     function byteLength(value){return new TextEncoder().encode(value).length}
     function toast(message,bad=false){const el=document.getElementById('toast');el.textContent=message;el.className='toast show'+(bad?' bad':'');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.className='toast',2300)}
-    function escapeHtml(value){return String(value).replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]))}
     function showError(message){document.getElementById('loading').hidden=true;document.getElementById('error').hidden=false;document.getElementById('errorText').textContent=message}
     function loadDocument() {
       try {
@@ -829,7 +828,7 @@ html.astra[data-folio="note"] :is(.fb-item,.fb-card input,.fb-card textarea){col
     }
     function renderInto(target, content, format) {
       target.classList.remove('html-preview');
-      const required = format === 'latex' ? [] : format === 'html' ? ['html-support.js'] : Object.keys(renderScripts);
+      const required = ['html', 'latex'].includes(format) ? ['html-support.js'] : Object.keys(renderScripts);
       const missing = required.filter(name => !renderScripts[name]());
       if (missing.length) {
         const status = document.createElement('p');
@@ -857,21 +856,13 @@ html.astra[data-folio="note"] :is(.fb-item,.fb-card input,.fb-card textarea){col
         return;
       }
       if (format === 'latex') target.innerHTML = renderLatexText(content);
-      else if (!renderMarkdown(content, target)) {
+      else if (!MkHtml.renderMarkdown(target, content, target === article)) {
         showSafePre(content, target);
         return;
       }
       renderMath(target);
     }
-    function renderMarkdown(content,target){if(typeof window.markdownit!=='function'||!window.MkHtml)return false;const mathBlocks=[];const protectedContent=String(content).replace(/\$\$([\s\S]*?)\$\$/g,(_,formula)=>'\n\nMKDOCMATHBLOCK'+(mathBlocks.push(formula)-1)+'END\n\n');const md=window.markdownit({html:true,breaks:true,linkify:true,typographer:true});const rendered=md.render(protectedContent).replace(/<p>MKDOCMATHBLOCK(\d+)END<\/p>/g,(_,index)=>'<div class="math-block">$$'+escapeHtml(mathBlocks[Number(index)]||'')+'$$</div>');return MkHtml.insertMarkdownHtml(target,rendered,target===article)}
-    function renderLatexText(source){let text=String(source).replace(/^\s*\\(?:documentclass|usepackage|title|author|date)(?:\[[^\]]*\])?\{.*\}\s*$/gm,'').replace(/\\begin\{document\}|\\end\{document\}|\\maketitle/g,'');text=escapeHtml(text);text=text.replace(/\\begin\{verbatim\}([\s\S]*?)\\end\{verbatim\}/g,(_,body)=>'\n\n<pre><code>'+body.trim()+'</code></pre>\n\n');text=text.replace(/\\begin\{itemize\}([\s\S]*?)\\end\{itemize\}/g,(_,body)=>'\n\n<ul>'+body.split(/\\item\s+/).slice(1).map(item=>'<li>'+item.trim()+'</li>').join('')+'</ul>\n\n');text=text.replace(/\\begin\{enumerate\}([\s\S]*?)\\end\{enumerate\}/g,(_,body)=>'\n\n<ol>'+body.split(/\\item\s+/).slice(1).map(item=>'<li>'+item.trim()+'</li>').join('')+'</ol>\n\n');text=text.replace(/\\begin\{quote\}([\s\S]*?)\\end\{quote\}/g,(_,body)=>'\n\n<blockquote>'+body.trim()+'</blockquote>\n\n');text=text.replace(/\\section\*?\{([^{}]*)\}/g,'\n\n<h1>$1</h1>\n\n').replace(/\\subsection\*?\{([^{}]*)\}/g,'\n\n<h2>$1</h2>\n\n').replace(/\\subsubsection\*?\{([^{}]*)\}/g,'\n\n<h3>$1</h3>\n\n');text=text.replace(/\\textbf\{([^{}]*)\}/g,'<strong>$1</strong>').replace(/\\(?:textit|emph)\{([^{}]*)\}/g,'<em>$1</em>').replace(/\\underline\{([^{}]*)\}/g,'<u>$1</u>');return text.split(/\n{2,}/).map(block=>{const clean=block.trim();if(!clean)return'';if(/^<(?:h[1-6]|ul|ol|pre|blockquote)/.test(clean))return clean;return'<p>'+clean.replace(/\\\\\s*(?:\n|$)/g,'<br>').replace(/\n/g,'<br>')+'</p>'}).join('')}
-    const mathDelimiters = [
-      {left:'$$',right:'$$',display:true}, {left:'$',right:'$',display:false},
-      {left:'\\(',right:'\\)',display:false}, {left:'\\[',right:'\\]',display:true},
-      {left:'\\begin{equation}',right:'\\end{equation}',display:true},
-      {left:'\\begin{align}',right:'\\end{align}',display:true},
-      {left:'\\begin{gather}',right:'\\end{gather}',display:true}
-    ];
+    function renderLatexText(source){let text=String(source).replace(/^\s*\\(?:documentclass|usepackage|title|author|date)(?:\[[^\]]*\])?\{.*\}\s*$/gm,'').replace(/\\begin\{document\}|\\end\{document\}|\\maketitle/g,'');text=MkHtml.escapeLatexText(text);text=text.replace(/\\begin\{verbatim\}([\s\S]*?)\\end\{verbatim\}/g,(_,body)=>'\n\n<pre><code>'+body.trim()+'</code></pre>\n\n');text=text.replace(/\\begin\{itemize\}([\s\S]*?)\\end\{itemize\}/g,(_,body)=>'\n\n<ul>'+body.split(/\\item\s+/).slice(1).map(item=>'<li>'+item.trim()+'</li>').join('')+'</ul>\n\n');text=text.replace(/\\begin\{enumerate\}([\s\S]*?)\\end\{enumerate\}/g,(_,body)=>'\n\n<ol>'+body.split(/\\item\s+/).slice(1).map(item=>'<li>'+item.trim()+'</li>').join('')+'</ol>\n\n');text=text.replace(/\\begin\{quote\}([\s\S]*?)\\end\{quote\}/g,(_,body)=>'\n\n<blockquote>'+body.trim()+'</blockquote>\n\n');text=text.replace(/\\section\*?\{([^{}]*)\}/g,'\n\n<h1>$1</h1>\n\n').replace(/\\subsection\*?\{([^{}]*)\}/g,'\n\n<h2>$1</h2>\n\n').replace(/\\subsubsection\*?\{([^{}]*)\}/g,'\n\n<h3>$1</h3>\n\n');text=text.replace(/\\textbf\{([^{}]*)\}/g,'<strong>$1</strong>').replace(/\\(?:textit|emph)\{([^{}]*)\}/g,'<em>$1</em>').replace(/\\underline\{([^{}]*)\}/g,'<u>$1</u>');return text.split(/\n{2,}/).map(block=>{const clean=block.trim();if(!clean)return'';if(/^<(?:h[1-6]|ul|ol|pre|blockquote)/.test(clean))return clean;return'<p>'+clean.replace(/\\\\\s*(?:\n|$)/g,'<br>').replace(/\n/g,'<br>')+'</p>'}).join('')}
     let mathAssets;
     function loadMathAssets() {
       if (mathAssets) return mathAssets;
@@ -899,6 +890,7 @@ html.astra[data-folio="note"] :is(.fb-item,.fb-card input,.fb-card textarea){col
     }
     async function renderMath(target) {
       const text = target.textContent;
+      const mathDelimiters = MkHtml.mathDelimiters;
       if (!mathDelimiters.some(({left, right}) => {
         const start = text.indexOf(left);
         return start !== -1 && text.indexOf(right, start + left.length) !== -1;

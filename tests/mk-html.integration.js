@@ -122,7 +122,31 @@ async function main() {
     await legacyFrame.getByRole('heading', { name: 'HTML 测试' }).waitFor();
     assert.equal(await legacyFrame.locator('body').getAttribute('data-isolated'), 'yes');
     assert.equal(await page.locator('body').getAttribute('data-compromised'), null);
-    const mixed = '<span style="color:rgb(12, 34, 56)">彩色文字</span>\n\n# 混合文档\n\n**Markdown 加粗**，行内公式 $E=mc^2$。\n\n<details>\n<summary>点击查看解答</summary>\n\n**折叠里的加粗**\n\n$$x^2+y^2=z^2$$\n\n</details>\n\n<table><tr><td>HTML 表格</td></tr></table>\n\n' + '\x60\x60\x60html\n<img src=x onerror="alert(1)">\n\x60\x60\x60\n\n' + '<img src="data:image/png,invalid" onerror="document.body.dataset.compromised=\'yes\'">\n<script>document.body.dataset.compromised="yes"</script>\n<a href="javascript:alert(1)">危险链接</a>\n<style>body{display:none}</style>\n<iframe srcdoc="<script>alert(1)</script>"></iframe>';
+    const vector = String.raw`\vec{a}`;
+    const arrow = String.raw`\overrightarrow{AB}`;
+    const column = String.raw`\begin{pmatrix}x\\y\end{pmatrix}`;
+    const displayColumn = String.raw`\vec{v}=\begin{pmatrix}
+x\\
+y
+\end{pmatrix}`;
+    const vectors = String.raw`向量 $${vector}$、\(${arrow}\) 和 $${column}$。
+
+\[
+${displayColumn}
+\]`;
+    const literalMath = '`\\(\\vec{x}\\)`\n\n```tex\n$$\\vec{literal}$$\n```';
+    const mixed = '<span style="color:rgb(12, 34, 56)">彩色文字</span>\n\n# 混合文档\n\n**Markdown 加粗**，行内公式 $E=mc^2$。\n\n<details>\n<summary>点击查看解答</summary>\n\n**折叠里的加粗**\n\n$$x^2+y^2=z^2$$\n\n</details>\n\n<table><tr><td>HTML 表格</td></tr></table>\n\n' + '\x60\x60\x60html\n<img src=x onerror="alert(1)">\n\x60\x60\x60\n\n' + '<img src="data:image/png,invalid" onerror="document.body.dataset.compromised=\'yes\'">\n<script>document.body.dataset.compromised="yes"</script>\n<a href="javascript:alert(1)">危险链接</a>\n<style>body{display:none}</style>\n<iframe srcdoc="<script>alert(1)</script>"></iframe>\n\n' + vectors + '\n\n' + literalMath;
+    async function checkVectors(target) {
+      const annotations = await target.locator('.katex annotation').allTextContents();
+      assert.deepEqual(annotations.map(formula => formula.trim()), [
+        'E=mc^2', 'x^2+y^2=z^2', vector, arrow, column, displayColumn,
+      ]);
+      assert.equal(await target.locator('.katex-display mtr').count(), 2);
+      assert.equal(await target.locator('.katex mtr').count(), 4);
+      assert.ok(await target.locator('.katex .katex-html svg').evaluateAll(arrows =>
+        arrows.length === 3 && arrows.every(svg => svg.getBoundingClientRect().height > 0)));
+      assert.equal(await target.locator('pre code').last().textContent(), '$$\\vec{literal}$$\n');
+    }
     await page.goto(base);
     assert.equal(await page.locator('#formatInput').count(), 0);
     await page.locator('#contentInput').fill(mixed);
@@ -131,12 +155,12 @@ async function main() {
     await preview.locator('h1').waitFor();
     assert.equal(await preview.locator('h1').textContent(), '混合文档');
     assert.equal(await preview.locator('span[style]').first().evaluate(el => getComputedStyle(el).color), 'rgb(12, 34, 56)');
-    assert.equal(await preview.locator('.katex').count(), 2);
+    await checkVectors(preview);
     await preview.locator('summary').click();
     await preview.getByText('折叠里的加粗').waitFor();
     assert.equal(await preview.locator('details[open]').count(), 1);
     assert.equal(await preview.locator('table td').textContent(), 'HTML 表格');
-    assert.match(await preview.locator('pre code').textContent(), /<img src=x onerror=/);
+    assert.match(await preview.locator('pre code').first().textContent(), /<img src=x onerror=/);
     assert.equal(await preview.locator('script,iframe,style,[onerror],a[href^="javascript:"]').count(), 0);
     assert.equal(await page.locator('body').getAttribute('data-compromised'), null);
     await page.locator('#fileInput').setInputFiles({ name: '混合内容.HTM', mimeType: 'text/html', buffer: Buffer.from(mixed) });
@@ -173,7 +197,7 @@ async function main() {
     assert.equal(await page.locator('#article .katex').count(), 0);
     releaseMath();
     await page.locator('#article .katex').first().waitFor();
-    assert.equal(await page.locator('#article .katex').count(), 2);
+    await checkVectors(page.locator('#article'));
     assert.equal(await page.locator('#article iframe').count(), 0);
     await page.locator('#article summary').click();
     await page.locator('#article').getByText('折叠里的加粗').waitFor();
@@ -190,7 +214,7 @@ async function main() {
     await page.locator('#editPreview summary').click();
     await page.locator('#editPreview').getByText('折叠里的加粗').waitFor();
     await page.locator('#editPreview .katex').first().waitFor();
-    assert.equal(await page.locator('#editPreview .katex').count(), 2);
+    await checkVectors(page.locator('#editPreview'));
     assert.equal(await page.locator('body').getAttribute('data-compromised'), null);
     await page.locator('#writeTab').click();
     await page.locator('#editContent').fill(mixed + '\n\n修改后仍支持 **Markdown** 和 <mark>HTML</mark>。');
@@ -199,7 +223,15 @@ async function main() {
     await page.locator('#article mark').waitFor();
     assert.equal(await page.locator('#article mark').textContent(), 'HTML');
     await page.locator('#article .katex').first().waitFor();
-    assert.equal(await page.locator('#article .katex').count(), 2);
+    await checkVectors(page.locator('#article'));
+    const legacyLatex = await api('POST', '/api/documents', { format: 'latex', content: vectors }, 201);
+    await page.goto(base + legacyLatex.viewUrl);
+    const legacyArticle = page.locator('#article');
+    await legacyArticle.locator('.katex-display').waitFor();
+    assert.deepEqual((await legacyArticle.locator('.katex annotation').allTextContents()).map(formula => formula.trim()), [
+      vector, arrow, column, displayColumn,
+    ]);
+    assert.equal(await legacyArticle.locator('.katex mtr').count(), 4);
     // Legacy Markdown records also acquire HTML support without conversion.
     const legacy = await api('POST', '/api/documents', { format: 'markdown', content: mixed }, 201);
     await page.goto(base + legacy.viewUrl);
@@ -237,7 +269,7 @@ async function main() {
     await page.locator('#article .katex').first().waitFor();
     assert.equal(bodyRequests, 0);
     assert.deepEqual(errors, []);
-    console.log('PASS: mixed Markdown + HTML + math in create/read/edit; details interaction; code fences; HTML-first and .htm uploads stay mixed; saved source unchanged; script filtering; slow assets and sanitizer retries.');
+    console.log('PASS: mixed Markdown + HTML + math in create/read/edit; vector arrows and matrix rows in mixed and legacy LaTeX; details interaction; code fences; HTML-first and .htm uploads stay mixed; saved source unchanged; script filtering; slow assets and sanitizer retries.');
   }
   await api('DELETE', route, { key: created.key });
   await api('GET', route, undefined, 404);
