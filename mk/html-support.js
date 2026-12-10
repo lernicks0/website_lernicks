@@ -66,7 +66,9 @@
     return loading;
   }
 
-  async function renderMath(target) {
+  async function renderMath(target, prepared = null) {
+    const usePrepared = prepared && typeof root.MathMLElement === 'function';
+    if (usePrepared && !insertPreparedMath(target, prepared)) return;
     const text = target.textContent;
     if (!mathDelimiters.some(({ left, right }) => {
       const start = text.indexOf(left);
@@ -80,7 +82,9 @@
         loadMathAsset(prefix, 'katex.min.js').then(() => loadMathAsset(prefix, 'auto-render.min.js'))
       ]);
       if (target.firstChild === firstChild) {
-        root.renderMathInElement(target, { delimiters: mathDelimiters, throwOnError: false, strict: 'warn', trust: false });
+        root.renderMathInElement(target, {
+          delimiters: mathDelimiters, ignoredClasses: ['mk-native-math'], throwOnError: false, strict: 'warn', trust: false
+        });
       }
     } catch (error) {
       if (target.firstChild !== firstChild) return;
@@ -94,7 +98,7 @@
       retry.textContent = '重试公式';
       retry.onclick = () => {
         status.remove();
-        renderMath(target);
+        renderMath(target, prepared);
       };
       status.append(retry);
       target.prepend(status);
@@ -111,6 +115,53 @@
       else if (source[index] === '}') braces--;
     }
     return -1;
+  }
+
+  function* mathSpans(source, maxLength = source.length) {
+    const starts = /\$\$?|\\(?:[[(]|begin\{(?:equation|align|gather)\})/g;
+    for (let match; (match = starts.exec(source));) {
+      const start = match.index;
+      const delimiter = mathDelimiters.find(({ left }) => left === match[0]);
+      const chunk = source.slice(start, start + maxLength);
+      const end = findMathEnd(chunk, delimiter.left.length, delimiter.right);
+      if (end === -1) continue;
+      const text = chunk.slice(0, end);
+      const tex = delimiter.left.startsWith('\\begin') ? text : text.slice(delimiter.left.length, -delimiter.right.length);
+      yield { start, end: start + end, text, tex, display: delimiter.display };
+      starts.lastIndex = start + end;
+    }
+  }
+
+  function insertPreparedMath(target, prepared) {
+    const document = target.ownerDocument;
+    const ignored = 'script,noscript,style,textarea,pre,code,option,.mk-native-math';
+    target.normalize();
+    const walker = document.createTreeWalker(target, root.NodeFilter.SHOW_TEXT);
+    const replacements = [];
+    let needsFallback = false;
+    for (let node; (node = walker.nextNode());) {
+      if (node.parentElement.closest(ignored)) continue;
+      const source = node.data;
+      let fragment, offset = 0;
+      for (const { start, end, text, display } of mathSpans(source)) {
+        if (!Object.hasOwn(prepared, text)) {
+          needsFallback = true;
+          continue;
+        }
+        fragment ||= document.createDocumentFragment();
+        const math = document.createElement('span');
+        math.className = display ? 'mk-native-math mk-native-display' : 'mk-native-math';
+        math.innerHTML = prepared[text];
+        fragment.append(source.slice(offset, start), math);
+        offset = end;
+      }
+      if (fragment) {
+        fragment.append(source.slice(offset));
+        replacements.push([node, fragment]);
+      }
+    }
+    for (const [node, fragment] of replacements) node.replaceWith(fragment);
+    return needsFallback;
   }
 
   function preserveMath(md) {
@@ -224,7 +275,7 @@
     target.replaceChildren(frame);
   }
 
-  const api = { detectFormat, resolveFormat, renderHtml, renderMarkdown, renderMath, escapeLatexText };
+  const api = { detectFormat, resolveFormat, renderHtml, renderMarkdown, renderMath, escapeLatexText, mathSpans };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.MkHtml = api;
 })(typeof window === 'object' ? window : globalThis);

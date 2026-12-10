@@ -122,7 +122,7 @@ async function main() {
     await legacyFrame.getByRole('heading', { name: 'HTML 测试' }).waitFor();
     assert.equal(await legacyFrame.locator('body').getAttribute('data-isolated'), 'yes');
     assert.equal(await page.locator('body').getAttribute('data-compromised'), null);
-    const vector = String.raw`\vec{a}`;
+    const vector = String.raw`\vec{A}`;
     const arrow = String.raw`\overrightarrow{AB}`;
     const column = String.raw`\begin{pmatrix}x\\y\end{pmatrix}`;
     const displayColumn = String.raw`\vec{v}=\begin{pmatrix}
@@ -136,16 +136,17 @@ ${displayColumn}
 \]`;
     const literalMath = '`\\(\\vec{x}\\)`\n\n```tex\n$$\\vec{literal}$$\n```';
     const mixed = '<span style="color:rgb(12, 34, 56)">彩色文字</span>\n\n# 混合文档\n\n**Markdown 加粗**，行内公式 $E=mc^2$。\n\n<details>\n<summary>点击查看解答</summary>\n\n**折叠里的加粗**\n\n$$x^2+y^2=z^2$$\n\n</details>\n\n<table><tr><td>HTML 表格</td></tr></table>\n\n' + '\x60\x60\x60html\n<img src=x onerror="alert(1)">\n\x60\x60\x60\n\n' + '<img src="data:image/png,invalid" onerror="document.body.dataset.compromised=\'yes\'">\n<script>document.body.dataset.compromised="yes"</script>\n<a href="javascript:alert(1)">危险链接</a>\n<style>body{display:none}</style>\n<iframe srcdoc="<script>alert(1)</script>"></iframe>\n\n' + vectors + '\n\n' + literalMath;
-    async function checkVectors(target) {
-      await target.locator('.katex').first().waitFor();
-      const annotations = await target.locator('.katex annotation').allTextContents();
+    async function checkVectors(target, prepared = false) {
+      const formulas = target.locator(prepared ? '.mk-native-math' : '.katex');
+      await formulas.first().waitFor();
+      const annotations = await formulas.locator('annotation').allTextContents();
       assert.deepEqual(annotations.map(formula => formula.trim()), [
         'E=mc^2', 'x^2+y^2=z^2', vector, arrow, column, displayColumn,
       ]);
-      assert.equal(await target.locator('.katex-display mtr').count(), 2);
-      assert.equal(await target.locator('.katex mtr').count(), 4);
-      assert.ok(await target.locator('.katex .katex-html svg').evaluateAll(arrows =>
-        arrows.length === 3 && arrows.every(svg => svg.getBoundingClientRect().height > 0)));
+      assert.equal(await target.locator(prepared ? '.mk-native-display mtr' : '.katex-display mtr').count(), 2);
+      assert.equal(await formulas.locator('mtr').count(), 4);
+      assert.ok(await formulas.locator(prepared ? 'mover' : '.katex-html svg').evaluateAll(arrows =>
+        arrows.length === 3 && arrows.every(arrow => arrow.getBoundingClientRect().height > 0)));
       assert.equal(await target.locator('pre code').last().textContent(), '$$\\vec{literal}$$\n');
     }
     await page.goto(base);
@@ -179,9 +180,10 @@ ${displayColumn}
     page.on('request', request => {
       if (request.method() === 'GET' && new URL(request.url()).pathname.startsWith('/api/documents/')) bodyRequests++;
     });
-    let releaseMath;
-    const waitForMath = new Promise(resolve => { releaseMath = resolve; });
-    await context.route('**/katex.min.js', async route => { await waitForMath; await route.continue(); });
+    const mathRequests = [];
+    const blockedMath = /\/(?:katex(?:\.min\.(?:js|css)|@)|auto-render\.min\.js|fonts\/KaTeX_)/;
+    const blockMath = route => { mathRequests.push(route.request().url()); return route.abort(); };
+    await context.route(blockedMath, blockMath);
     let releaseSanitizer;
     const waitForSanitizer = new Promise(resolve => { releaseSanitizer = resolve; });
     await context.route('**/purify.min.js', async route => { await waitForSanitizer; await route.continue(); });
@@ -195,11 +197,9 @@ ${displayColumn}
     }
     await context.unroute('**/purify.min.js');
     await page.locator('#article h1').waitFor();
-    assert.equal(await page.locator('#article .katex').count(), 0);
-    releaseMath();
-    await page.locator('#article .katex').first().waitFor();
-    await context.unroute('**/katex.min.js');
-    await checkVectors(page.locator('#article'));
+    await checkVectors(page.locator('#article'), true);
+    assert.deepEqual(mathRequests, []);
+    await context.unroute(blockedMath, blockMath);
     assert.equal(await page.locator('#article iframe').count(), 0);
     await page.locator('#article summary').click();
     await page.locator('#article').getByText('折叠里的加粗').waitFor();
@@ -224,16 +224,15 @@ ${displayColumn}
     await page.goto(viewUrl);
     await page.locator('#article mark').waitFor();
     assert.equal(await page.locator('#article mark').textContent(), 'HTML');
-    await page.locator('#article .katex').first().waitFor();
-    await checkVectors(page.locator('#article'));
+    await checkVectors(page.locator('#article'), true);
     const legacyLatex = await api('POST', '/api/documents', { format: 'latex', content: vectors }, 201);
     await page.goto(base + legacyLatex.viewUrl);
     const legacyArticle = page.locator('#article');
-    await legacyArticle.locator('.katex-display').waitFor();
-    assert.deepEqual((await legacyArticle.locator('.katex annotation').allTextContents()).map(formula => formula.trim()), [
+    await legacyArticle.locator('.mk-native-display').waitFor();
+    assert.deepEqual((await legacyArticle.locator('.mk-native-math annotation').allTextContents()).map(formula => formula.trim()), [
       vector, arrow, column, displayColumn,
     ]);
-    assert.equal(await legacyArticle.locator('.katex mtr').count(), 4);
+    assert.equal(await legacyArticle.locator('.mk-native-math mtr').count(), 4);
     // Legacy Markdown records also acquire HTML support without conversion.
     const legacy = await api('POST', '/api/documents', { format: 'markdown', content: mixed }, 201);
     await page.goto(base + legacy.viewUrl);
@@ -252,7 +251,7 @@ ${displayColumn}
     await context.route('**/purify.min.js', failedSanitizer);
     await page.goto(viewUrl);
     await page.locator('#article h1').waitFor();
-    await page.locator('#article .katex').first().waitFor();
+    await page.locator('#article .mk-native-math').first().waitFor();
     await context.unroute('**/purify.min.js', failedSanitizer);
     // If the retry also fails, source remains available and the preview can be tried again.
     await context.route(sanitizerRoute, failedSanitizer);
@@ -268,11 +267,17 @@ ${displayColumn}
     await context.unroute(sanitizerRoute, failedSanitizer);
     await page.getByRole('button', { name: '重试渲染' }).click();
     await page.locator('#article h1').waitFor();
-    await page.locator('#article .katex').first().waitFor();
+    await page.locator('#article .mk-native-math').first().waitFor();
     assert.equal(bodyRequests, 0);
+
+    const partlyPrepared = await api('POST', '/api/documents', { content: '$' + vector + '$\n\n<div>$x &lt; y$</div>' }, 201);
+    await page.goto(base + partlyPrepared.viewUrl);
+    assert.equal(await page.locator('#article .mk-native-math annotation').textContent(), vector);
+    assert.equal(await page.locator('#article .katex annotation').textContent(), 'x < y');
 
     const recoverySource = '# 加速度\n\n以$11m/s^2$的加速度起跳。';
     const recovery = await api('POST', '/api/documents', { content: recoverySource }, 201);
+    await page.addInitScript(() => Object.defineProperty(window, 'MathMLElement', { value: undefined }));
     const formulaAsset = /\/katex\.min\.js(?:\?.*)?$/;
     const attempts = [];
     const failFirst = route => {
@@ -317,7 +322,7 @@ ${displayColumn}
     console.log('PASS: formula asset connection reset, cache-busting retry, integrity-checked fallback, and recovery without reloading.');
 
     assert.deepEqual(errors, []);
-    console.log('PASS: mixed Markdown + HTML + math in create/read/edit; vector arrows and matrix rows in mixed and legacy LaTeX; details interaction; code fences; HTML-first and .htm uploads stay mixed; saved source unchanged; script filtering; slow assets and sanitizer retries.');
+    console.log('PASS: mixed Markdown + HTML + math in create/read/edit; vector arrows and matrix rows without KaTeX downloads; legacy LaTeX, saved source, code fences, and sanitizer retries.');
   }
   await api('DELETE', route, { key: created.key });
   await api('GET', route, undefined, 404);

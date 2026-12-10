@@ -5,7 +5,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { resolveFormat } = require('./html-support');
+const { mathSpans, resolveFormat } = require('./html-support');
+const katex = require('./vendor/katex.min.js');
 
 const PORT = Number(process.env.MK_PORT) || 1151;
 const ROOT_DIR = __dirname;
@@ -17,6 +18,7 @@ const META_FILE = path.join(DATA_DIR, 'documents.json');
 
 const VENDOR_DIR = path.join(ROOT_DIR, 'vendor');
 const DOCUMENT_DATA_MARKER = '<!-- MK_DOCUMENT_DATA -->';
+const MATH_DATA_MARKER = '<!-- MK_MATH_DATA -->';
 const ASSET_PREFIX_MARKER = '/mk-assets/__MK_ASSET_VERSION__/';
 const ASSET_TYPES = {
   '.js': 'text/javascript; charset=utf-8',
@@ -204,7 +206,42 @@ function sendText(res, status, text, extraHeaders = {}) {
   res.end(body);
 }
 
-function serveHtml(req, res, file, documentData) {
+const preparedMathCache = new Map();
+
+function preparedMathMarkup({ format, content }) {
+  if (format === 'html') return '';
+  // Bound work and response growth on public documents. Extra formulas still render in the browser.
+  const source = content.slice(0, 64 * 1024).replace(/\r\n?/g, '\n');
+  if (!/[\\$]/.test(source)) return '';
+  const key = crypto.createHash('sha256').update(source).digest('hex');
+  if (preparedMathCache.has(key)) return preparedMathCache.get(key);
+  const seen = new Set();
+  const rendered = Object.create(null);
+  let bytes = 0;
+  for (const { text, tex, display } of mathSpans(source, 2048)) {
+    if (seen.has(text)) continue;
+    seen.add(text);
+    try {
+      const markup = katex.renderToString(tex, {
+        displayMode: display, output: 'mathml', trust: false, strict: 'ignore', maxExpand: 128, maxSize: 20
+      }).match(/<math\b[\s\S]*<\/math>/)?.[0];
+      if (markup) {
+        bytes += Buffer.byteLength(JSON.stringify([text, markup]).replace(/</g, '\\u003c'));
+        if (bytes > 48 * 1024) break;
+        rendered[text] = markup;
+      }
+    } catch (_) {
+      // Keep invalid or unsupported formulas available to the existing client renderer.
+    }
+    if (seen.size >= 64) break;
+  }
+  const json = Object.keys(rendered).length ? JSON.stringify(rendered).replace(/</g, '\\u003c') : '';
+  preparedMathCache.set(key, json);
+  if (preparedMathCache.size > 64) preparedMathCache.delete(preparedMathCache.keys().next().value);
+  return json;
+}
+
+function serveHtml(req, res, file, documentData, prepareMath = false) {
   fs.readFile(file, 'utf8', (error, template) => {
     if (error) { sendText(res, 500, '页面读取失败'); return; }
     let html = template.replaceAll(ASSET_PREFIX_MARKER, assetPrefix);
@@ -212,6 +249,8 @@ function serveHtml(req, res, file, documentData) {
       // Script data is inert. Escape '<' so user text cannot terminate the element.
       const json = JSON.stringify(documentData).replace(/</g, '\\u003c');
       html = html.replace(DOCUMENT_DATA_MARKER, () => '<script type="application/json" id="mk-document">' + json + '</script>');
+      const math = prepareMath ? preparedMathMarkup(documentData) : '';
+      if (math) html = html.replace(MATH_DATA_MARKER, () => '<script type="application/json" id="mk-prepared-math">' + math + '</script>');
     }
     const data = Buffer.from(html);
     const headers = {
@@ -469,7 +508,7 @@ const server = http.createServer((req, res) => {
     let content;
     try { content = fs.readFileSync(documentPath(record.id), 'utf8'); }
     catch (_) { sendText(res, 404, '文档文件不存在'); return; }
-    serveHtml(req, res, DOCUMENT_PAGE, publicDocument(record, content).document);
+    serveHtml(req, res, DOCUMENT_PAGE, publicDocument(record, content).document, isPublicDocumentView);
     return;
   }
 
