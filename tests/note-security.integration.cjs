@@ -4,7 +4,8 @@ const {createRequire} = require('node:module');
 const root=path.resolve(__dirname,'..'),source=fs.existsSync(path.join(root,'note-site'))?'note-site':'note-security-source';
 const dep = createRequire(path.join(root,fs.existsSync(path.join(root,'package.json'))?'package.json':'deploy/note-security-runtime/package.json'));
 const express = dep('express'), bcrypt = dep('bcryptjs');
-const {install} = require(path.join(root,source,'note-security.cjs')), C = require(path.join(root,source,'note-crypto.js'));
+// In the published layout the server loads the root module. The source archive is older.
+const {install} = require(path.join(root,source==='note-site'?source:'.','note-security.cjs')), C = require(path.join(root,source,'note-crypto.js'));
 async function fixture(seed = {}) {
   const base=path.resolve(__dirname,'../deploy/note-security-runtime/fixtures');fs.mkdirSync(base,{recursive:true});
   const dir = fs.mkdtempSync(path.join(base,'note-security-'));
